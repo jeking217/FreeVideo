@@ -2086,8 +2086,12 @@ def register():
                     raise JobError('invalid_media', 'Media cannot be decoded within the upload limits') from None
             info.pop('path', None)
             def digest():
+                # ComfyUI can host this route on Python 3.10.
+                checksum = hashlib.sha256()
                 with target.open('rb') as stream:
-                    return hashlib.file_digest(stream, 'sha256').hexdigest()
+                    for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+                        checksum.update(chunk)
+                return checksum.hexdigest()
             identity = await asyncio.to_thread(digest)
             relative = 'freevideo/agent/assets/' + identity + suffix
             out = port.input_path(relative, create=True)
