@@ -283,6 +283,19 @@ export async function openSetup(options) {
     const addHead = tip(groupHead(t('Add-on models', '附加模型')), t('Add-on models', '附加模型'), t('Also downloaded the first time they are used', '第一次用到时也会自动下载'));
     models.append(imageHead, imageCard, addHead, addCard);
 
+    // Speech models: the dubbing model behind voice change and a sentence of dubbing. It is installed apart from the
+    // video models (its own pack, its own download), so it is listed here with its state and its own button.
+    const voiceCard = card();
+    const voiceRow = row({iconName: 'voice', title: 'CosyVoice3', sub: t('Speech model for voice change and single-sentence dubbing', '换人声与一句话配音用的语音模型'), cls: 'st-mrow'});
+    const voiceSize = el('span', 'st-sz'); const voiceChip = el('span', 'st-chip'); voiceChip.hidden = true;
+    const voiceAct = button(t('Install', '安装'), {iconName: 'down', kind: 'fill'}); voiceAct.hidden = true;
+    const voiceMeter = bar('st-mbar'); voiceMeter.hidden = true;
+    const voiceSubText = voiceRow.sub.textContent;
+    voiceRow.end.append(voiceSize, voiceChip, voiceAct); voiceRow.element.append(voiceMeter);
+    voiceCard.append(voiceRow.element);
+    const voiceHead = tip(groupHead(t('Speech models', '语音模型')), t('Speech models', '语音模型'), t('Installed separately from the video models', '与视频模型分开安装'));
+    models.append(voiceHead, voiceCard);
+
     // Folders: set once and rarely again, folded away.
     const folders = fold({iconName: 'folder', title: t('Advanced: installation and model folders', '高级：安装位置与模型文件夹'), sub: ''});
     folders.sub.dataset.fvPlain = '';  // it shows the installation folder, as the user typed it
@@ -1265,6 +1278,156 @@ export async function openSetup(options) {
         finally { swapAct.disabled = false; }
     };
     readSwap();
+
+    // ── Speech model (CosyVoice3) ──
+    // The same engine route the editor's voice change uses: the model is downloaded by the engine (resumable,
+    // stoppable), this page keeps the row's side of it. The job is remembered in the same place, so a download
+    // started in the editor is taken up here, and one started here is taken up there.
+    const VOICE_ROOT = '/freevideo/dubbing', VOICE_JOB = 'fv-dubbing-install-job', VOICE_BYTES = 4.4e9;
+    const voiceView = {phase: 'loading', percent: null, error: null, bytes: 0, cancelling: false};
+    let voiceToken = '', voiceTimer, voicePolling = false;
+    let voiceJob = (() => { try { return localStorage.getItem(VOICE_JOB) || null; } catch { return null; } })();
+    const voiceRemember = value => { voiceJob = value; try { value ? localStorage.setItem(VOICE_JOB, value) : localStorage.removeItem(VOICE_JOB); } catch { /* the job is simply not remembered */ } };
+    const voiceBytes = bytes => (Number.isFinite(bytes) && bytes > 0 ? bytes : VOICE_BYTES) / 2 ** 30;
+    const voiceSizeLabel = bytes => t('About {size} GiB', '约 {size} GiB', {size: voiceBytes(bytes).toFixed(1)});
+    // What a failed download says; the code never reaches the words.
+    const voiceFailure = (code, bytes) => {
+        switch (code) {
+            case 'disk_space': return t('There is not enough disk space. The speech model needs about {size} GiB.', '磁盘空间不足，语音模型需要约 {size} GiB。', {size: voiceBytes(bytes).toFixed(1)});
+            case 'download_failed': case 'network': return t('The speech model could not be downloaded. Check the connection and try again.', '语音模型下载失败，请检查网络后重试。');
+            default: return t('The speech model could not be installed. Try again; if it keeps failing, report the problem.', '语音模型未能安装。请重试；仍然失败时，请提交问题。');
+        }
+    };
+    const voicePercent = row => row && row.total > 0 && Number.isFinite(row.done) ? Math.max(0, Math.min(99, Math.floor(row.done / row.total * 100))) : null;
+    async function voiceInfo() {
+        const response = await api.fetchApi(VOICE_ROOT, {cache: 'no-store'});
+        let value = null;
+        try { value = await response.json(); } catch { /* nothing to read */ }
+        if (!response.ok || !value || value.error) throw new Error(value?.error || 'unavailable');
+        voiceToken = value.token || voiceToken;
+        return value;
+    }
+    async function voiceCall(action, body, again = true) {
+        const response = await api.fetchApi(`${VOICE_ROOT}/${action}`, {method: 'POST', headers: {'Content-Type': 'application/json', 'X-FreeVideo-Dubbing': voiceToken}, body: JSON.stringify(body)});
+        let value = null;
+        try { value = await response.json(); } catch { /* nothing to read */ }
+        // A restarted engine has a new token: ask for it and send the same call once more.
+        if (response.status === 403 && again) { await voiceInfo(); return voiceCall(action, body, false); }
+        if (!response.ok) throw Object.assign(new Error(value?.error || 'failed'), {code: value?.error || 'failed'});
+        return value;
+    }
+    function paintVoice() {
+        const v = voiceView, where = v.phase;
+        voiceRow.element.dataset.state = where;
+        voiceRow.element.removeAttribute('aria-disabled');
+        voiceRow.element.querySelector('.st-ic').classList.toggle('is-ok', where === 'ready');
+        voiceSize.hidden = voiceChip.hidden = voiceAct.hidden = voiceMeter.hidden = true;
+        voiceChip.className = 'st-chip';
+        voiceRow.sub.className = ''; voiceRow.sub.textContent = voiceSubText;
+        delete voiceRow.title.dataset.fvTipName; delete voiceRow.title.dataset.fvTipUse;
+        const say = (cls, text) => { voiceRow.sub.className = cls; voiceRow.sub.textContent = text; };
+        const chipOf = (cls, text) => { voiceChip.hidden = false; voiceChip.className = `st-chip${cls ? ' ' + cls : ''}`; voiceChip.textContent = text; };
+        const actOf = (cls, glyph, label, onclick) => {
+            voiceAct.hidden = false; voiceAct.className = cls; voiceAct.disabled = false;
+            voiceAct.replaceChildren(icon(glyph, 'fv-i s'), el('span', 'st-btn-t', label));
+            voiceAct.onclick = onclick;
+        };
+        if (where === 'ready') {
+            // Installed is the normal case: the row says so once, the size is on hover.
+            tip(voiceRow.title, 'CosyVoice3', t('Installed', '已安装'));
+            chipOf('is-ok', t('Installed', '已安装'));
+        } else if (where === 'downloading') {
+            voiceMeter.hidden = false; voiceMeter.set(v.percent == null ? null : v.percent / 100);
+            say('is-accent', v.percent == null ? t('Downloading the speech model', '正在下载语音模型')
+                : t('Downloading the speech model {value}%', '正在下载语音模型 {value}%', {value: v.percent}));
+            chipOf('is-caution', t('Downloading', '下载中'));
+            actOf('st-btn', 'stop', t('Stop', '停止'), () => stopVoice());
+            voiceAct.disabled = v.cancelling;
+            tip(voiceAct, t('Stop', '停止'), t('Stop the download; the part downloaded is kept', '停止下载，已下载的部分会保留'));
+        } else if (where === 'failed') {
+            say('is-warn', voiceFailure(v.error, v.bytes));
+            chipOf('is-warn', t('Failed', '失败'));
+            voiceSize.hidden = false; voiceSize.textContent = voiceSizeLabel(v.bytes);
+            actOf('st-btn is-fill', 'retry', t('Retry', '重试'), () => startVoice());
+            tip(voiceAct, t('Retry', '重试'), t('Download again; the part downloaded is kept', '重新下载，已下载的部分会保留'));
+        } else if (where === 'unsupported') {
+            voiceRow.element.setAttribute('aria-disabled', 'true');
+            say('', t('Speech models cannot be installed on this computer', '这台电脑上无法安装语音模型'));
+            chipOf('is-warn', t('Cannot be used', '不能使用'));
+        } else if (where === 'idle') {
+            voiceSize.hidden = false; voiceSize.textContent = voiceSizeLabel(v.bytes);
+            chipOf('', t('Not installed', '未安装'));
+            actOf('st-btn is-fill', 'down', t('Install', '安装'), () => startVoice());
+            tip(voiceAct, t('Install', '安装'), t('Download the speech model now', '现在下载语音模型'));
+        } else say('', t('Checking…', '正在检查…'));
+        holdNamesIn(voiceRow.sub);
+    }
+    async function readVoice() {
+        if (!dialog.open) return;
+        try {
+            const value = await voiceInfo();
+            voiceView.bytes = value.bytes || 0;
+            if (value.speech_ready) { voiceRemember(null); voiceView.phase = 'ready'; voiceView.percent = null; }
+            else if (value.published === false) voiceView.phase = 'unsupported';
+            else if (value.busy) { voiceView.phase = 'downloading'; voiceView.percent = null; pollVoice(); }
+            else voiceView.phase = voiceView.phase === 'failed' && voiceView.error ? 'failed' : 'idle';
+        } catch { voiceView.phase = 'unsupported'; }
+        paintVoice();
+    }
+    async function pollVoice() {
+        clearTimeout(voiceTimer);
+        if (!dialog.open || voiceView.phase !== 'downloading' || voicePolling) return;
+        voicePolling = true;
+        let lost = 0;
+        try {
+            while (dialog.open && voiceView.phase === 'downloading') {
+                try {
+                    if (voiceJob) {
+                        const row = await voiceCall('status', {job: voiceJob});
+                        if (row?.phase === 'complete') { voiceRemember(null); voiceView.phase = 'ready'; voiceView.percent = null; break; }
+                        if (row?.phase === 'failed') { voiceRemember(null); voiceView.phase = 'failed'; voiceView.error = row.error || 'failed'; voiceView.percent = null; break; }
+                        if (row?.phase === 'cancelled') { voiceRemember(null); voiceView.phase = 'idle'; voiceView.percent = null; break; }
+                        voiceView.percent = voicePercent(row);
+                    } else {
+                        // The engine's own job, started elsewhere: only whether it is still at it.
+                        const value = await voiceInfo();
+                        voiceView.bytes = value.bytes || voiceView.bytes;
+                        if (!value.busy) { voiceView.phase = value.speech_ready ? 'ready' : 'idle'; voiceView.percent = null; break; }
+                        voiceView.percent = null;
+                    }
+                    lost = 0;
+                } catch (error) {
+                    if (error.code === 'unknown_job') { voiceRemember(null); voiceView.phase = 'idle'; voiceView.percent = null; break; }
+                    // The engine cannot be reached: the job is kept, so Retry takes up the same download.
+                    if (++lost >= 10) { voiceView.phase = 'failed'; voiceView.error = 'network'; break; }
+                }
+                paintVoice();
+                await new Promise(resolve => setTimeout(resolve, 1000));
+            }
+        } finally { voicePolling = false; paintVoice(); }
+    }
+    async function startVoice() {
+        if (voiceView.phase === 'downloading') return;
+        voiceView.phase = 'downloading'; voiceView.percent = 0; voiceView.error = null; paintVoice();
+        try {
+            if (!voiceToken) await voiceInfo();
+            const value = await voiceCall('install', {accept_download: true});
+            voiceRemember(value?.job || null);
+            pollVoice();
+        } catch (error) {
+            // The engine says it is busy: it is downloading already, from here or from the editor.
+            if (error.code === 'busy') { voiceView.percent = null; pollVoice(); return; }
+            voiceView.phase = 'failed'; voiceView.error = error.code || 'network'; paintVoice();
+        }
+    }
+    async function stopVoice() {
+        if (voiceView.phase !== 'downloading' || !voiceJob || voiceView.cancelling) return;
+        voiceView.cancelling = true; paintVoice();
+        try { await voiceCall('cancel', {job: voiceJob}); }
+        catch (error) { if (error.code === 'unknown_job') { voiceRemember(null); voiceView.phase = 'idle'; voiceView.percent = null; } }
+        voiceView.cancelling = false; paintVoice();
+    }
+    paintVoice(); readVoice();
 
     // ════════════ The installer (its behaviour as before; its parts now live in the Models page and the plan sheet) ════════════
     let savedFolders = "", savedMissing = false;
