@@ -79,7 +79,14 @@ def preset(name, root=None):
 def _backend(name):
     """A registered backend's own declarations, without building it (building loads weights)."""
     module, _, attribute = backends.REGISTRY[name].partition(':')
-    factory = getattr(importlib.import_module(module), attribute)
+    # The registry names modules by their path in the engine package. ComfyUI loads the engine as a part of its own
+    # node package, so that absolute path does not import there: resolve it inside the package the registry came from,
+    # and keep the absolute path for a checkout that carries the engine on `sys.path` itself.
+    try:
+        found = importlib.import_module('.' + module.rsplit('.', 1)[-1], package=backends.__package__)
+    except (ImportError, TypeError, ValueError):
+        found = importlib.import_module(module)
+    factory = getattr(found, attribute)
     return dict(name=name, sample_rate=factory.sample_rate, languages=list(factory.languages),
                 supports_instruction=bool(factory.supports_instruction),
                 supports_emotion=bool(getattr(factory, 'supports_emotion', False)),
