@@ -436,6 +436,19 @@ def create_ui(session, *, show=True, instance=None):
         def copy(self, value):
             app.clipboard().setText(value)
 
+        @Slot(result=str)
+        def copyAgentToken(self):
+            """Copy the installation's Agent token; '' when FreeVideo has not written it yet."""
+            token = ''
+            try:
+                token = session.agent_token()
+            except Exception:
+                session.error = traceback.format_exc()
+                log_error(session.error)
+            if token:
+                app.clipboard().setText(token)
+            return token
+
         @Slot()
         def copyLog(self):
             self.invoke(lambda: app.clipboard().setText(session.full_log()))

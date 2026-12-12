@@ -396,6 +396,18 @@ class Session:
             engine = self.controller.root / 'engine'
         return engine
 
+    def agent_token(self):
+        """The Agent token of the installation in use; '' before FreeVideo has started once.
+
+        The Agent writes it at startup, so the launcher only reads it here: copying it
+        saves hunting through the installation folder for the file.
+        """
+        engine = self.installation_engine()
+        if not engine:
+            return ''
+        from .agent.token import read_token
+        return read_token(engine)
+
     def persist(self):
         if self.selected and self.form['comfy'] == self.selected.get('root') and self.form['engine'] == self.selected.get('engine'):
             try:

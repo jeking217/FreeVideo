@@ -30,6 +30,7 @@ from . import spec as specs
 from .. import tiers as quality_tiers
 from . import schema as contract, errors, access
 from .jobs import ACTIVE, DONE, JobError, Jobs, chain_error, library_view, user_stop_notice
+from .token import token_path
 
 PREFIX = '/freevideo/agent/v1'
 from .whitebox import MAX_VIDEO_BYTES as MAX_WHITEBOX_VIDEO
@@ -73,10 +74,6 @@ def local_address(request):
     host = '[::1]' if ':' in socket[0] else socket[0] if socket[0].startswith('127.') else '127.0.0.1'
     scheme = 'https' if request.transport.get_extra_info('sslcontext') is not None else 'http'
     return f'{scheme}://{host}:{socket[1]}'
-
-
-def token_path(root):
-    return Path(root) / 'agent' / 'token'
 
 
 class TokenUnavailable(JobError):

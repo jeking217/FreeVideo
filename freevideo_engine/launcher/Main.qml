@@ -22,8 +22,21 @@ ApplicationWindow {
     readonly property bool dialogShown: adalnDialog.visible || settings.visible || modelDialog.visible || archivesDialog.visible || updateDialog.visible
         || releaseNotesPopup.visible || diskDialogOpen || licensesOpen || cleanupConfirm || releaseConfirm || closePending || closeChoice !== "" || !!stopAsk || !!s.notice
     property bool terminalOpen: false
+    // The Agent-token button's last answer; its timer clears the line so the card returns to its usual height.
+    property string agentTokenNote: ""
+    // False when the token does not exist yet: the line then says what to do instead of confirming a copy.
+    property bool agentTokenCopied: false
+    Timer { id: agentTokenTimer; interval: 4000; onTriggered: win.agentTokenNote = "" }
     property bool lanPasswordEditing: false
     function firstLanLink() { return s.access_links && s.access_links.length ? s.access_links[0] : "" }
+    // Reveric and the MCP server present the token the Agent writes at startup; copying it here saves finding its file.
+    function copyAgentToken() {
+        win.agentTokenCopied = backend.copyAgentToken().length > 0
+        win.agentTokenNote = win.agentTokenCopied
+            ? t("Agent token copied", "已复制 Agent 令牌")
+            : t("Start FreeVideo once, then copy the Agent token.", "启动一次 FreeVideo 后即可复制 Agent 令牌。")
+        agentTokenTimer.restart()
+    }
     property bool lanPasswordShown: false
     property bool confirmArchives: false  // the in-place "delete the imported ZIPs?" step
     property bool archivesExpanded: false
@@ -1316,12 +1329,16 @@ ApplicationWindow {
                         }
                         FButton { objectName: "deviceChangeCheck"; visible: deviceCheck; primary: true; Layout.leftMargin: statusHead.stacked ? 0 : 64 + statusHead.columnSpacing; text: t("Check again", "重新检查"); enabled: s.can_repair; onClicked: backend.action("repair", false) }
                         FMeter { objectName: "statusMeter"; visible: s.busy && s.status !== "failed"; Layout.fillWidth: true; fraction: win.fraction(s.overall); active: visible }
-                        RowLayout {
+                        // Flow, not RowLayout: the token button adds a fourth action, and a narrow window wraps the last one.
+                        Flow {
+                            objectName: "statusActions"
                             visible: s.status === "open" || !!s.stopping; enabled: !s.stopping; Layout.fillWidth: true; spacing: 8
                             FButton { text: t("Copy address", "复制地址"); onClicked: backend.copy(s.url) }
+                            FButton { objectName: "copyAgentToken"; flat: true; text: t("Copy Agent token", "复制 Agent 令牌"); onClicked: copyAgentToken() }
                             FButton { text: t("Show terminal", "查看终端"); flat: true; onClicked: terminalOpen = true }
                             FButton { objectName: "stopEngine"; visible: !!s.can_stop_engine || !!s.stopping; text: t("Stop FreeVideo", "停止 FreeVideo"); flat: true; onClicked: askStop() }
                         }
+                        FText { objectName: "agentTokenNote"; visible: !!agentTokenNote; text: agentTokenNote; color: agentTokenCopied ? theme.success : theme.muted; font.pixelSize: theme.micro; Layout.fillWidth: true }
                         Repeater {
                             model: (s.access_links || []).slice(0, 1)
                             delegate: ColumnLayout {
