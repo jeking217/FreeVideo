@@ -475,6 +475,33 @@ def voice_say(*, local=False):
         **{'x-job-kind': 'voice_say'})
 
 
+SPEECH_EMOTIONS = ('happy', 'angry', 'sad', 'fear', 'disgust', 'melancholic', 'surprised', 'calm')
+SPEECH_BACKENDS = ('auto', 'cosyvoice3', 'index-tts-2.5')
+SPEECH_FIELDS = dict(
+    text=string(2000, description='The line to say.'),
+    seconds=number(.3, 120, description='How long the line is to last; the voice is fitted to it. Omit to keep the model\'s own pace.'),
+    language=string(8, pattern=r'^(auto|[a-z]{2,3})$', default='auto'),
+    voice=obj(dict(
+        preset=string(64, description='A preset voice of the dubbing pack, as /capabilities lists them.'),
+        reference=obj(dict(file=string(1024, description='A file POST /media returned.'),
+                           text=string(1000, description='What the recording says; the dubbing model needs it.'),
+                           start=number(0, 36000), end=number(0, 36000)), ('file',))),
+        description='The voice of the line: a preset, or a recording to copy (6 to 29 seconds of one voice).'),
+    instruction=string(200, description='How it should sound: mood, scene, delivery.'),
+    emotion=obj(dict(name=enum(SPEECH_EMOTIONS), weight=number(0, 1)), ('name',),
+                description='A named emotion and how strong it is; IndexTTS reads it as a vector, CosyVoice3 as instruction.'),
+    backend=enum(SPEECH_BACKENDS, default='auto', description='auto routes by language and by how the line performs.'),
+    seed=number(0, 2 ** 31 - 1, integer=True, description='Same seed and text, same voice.'))
+
+
+def speech(*, local=False):
+    return obj(dict(kind={'const': 'speech', 'type': 'string'}, **SPEECH_FIELDS, **common()),
+               ('kind', 'text', 'voice'),
+               description='Say one line in a preset voice or in the voice of a recording, apart from any editing project. '
+                           'result.audio.url serves the file; DELETE /speech/{job} takes it away once the client has it.',
+               **{'x-job-kind': 'speech'})
+
+
 def image_edit(*, local=False):
     return obj(dict(kind={'const': 'image_edit', 'type': 'string'},
         image=dict(IMAGE, description='The image session to render (POST /images).'),
@@ -486,12 +513,12 @@ def image_edit(*, local=False):
 
 KINDS = dict(generate=generate, assemble=assemble, vlm=vlm, enhance=enhance, image=image,
              export=export, listen=listen, music=music, stems=stems, finish_sound=finish_sound, voice_lines=voice_lines, voice=voice,
-             voice_say=voice_say, image_edit=image_edit)
+             voice_say=voice_say, speech=speech, image_edit=image_edit)
 
 
 def job_schema(*, local=False, refs=False, batch=False):
     # Music scores a joined cut, so it is not a storyboard row.
-    value = {'oneOf': [f(local=local) for kind, f in KINDS.items() if not (batch and kind in ('music', 'stems', 'finish_sound', 'voice_lines', 'voice', 'voice_say'))], 'x-discriminator': 'kind',
+    value = {'oneOf': [f(local=local) for kind, f in KINDS.items() if not (batch and kind in ('music', 'stems', 'finish_sound', 'voice_lines', 'voice', 'voice_say', 'speech'))], 'x-discriminator': 'kind',
              'description': 'x-discriminator selects field diagnostics by kind; all accepted branches use standard oneOf.'}
     return batch_references(value) if refs else value
 
@@ -560,6 +587,7 @@ def contracts(*, local=False):
             body=import_upload(), status=201, multipart=True, idempotent=True),
         ('GET', '/imports'): route('List editor imports and preparation progress'),
         ('GET', '/media/{kind}/{file}/file'): route('Download uploaded or derived media'),
+        ('DELETE', '/speech/{job}'): route('Take a speech line away once the client has downloaded it'),
         ('POST', '/media/inspect'): route('Inspect media', body=obj(source, ('source',))),
         ('POST', '/media/frame'): route('Extract a video frame', body=obj(dict(source, at=dict(FRAME, default='last')), ('source',)), status=201),
         ('POST', '/media/contact-sheet'): route('Review a grid of video frames', body=obj(dict(source,

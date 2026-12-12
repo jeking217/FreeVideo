@@ -214,6 +214,15 @@ def voice_ready(port):
     return voice_state(port)[0]
 
 
+def speech_capability(port):
+    """Whether one line can be said here, in which voices, and what is still to download."""
+    from . import speech
+    try:
+        return speech.state(port)
+    except (OSError, ValueError):  # a read of what is offered never fails the whole answer
+        return dict(ready=False, bytes=0, backends=[], presets=[])
+
+
 def features(continuation, vlm, stems=False, voice=True, voice_install=False, fps=False, voice_later=False):
     """What an agent can use here (ready says whether the engine can run now). A missing name is not offered."""
     from .editor_runtime import available
@@ -290,6 +299,7 @@ def capabilities(port, jobs):
                'voice_lines': 'Write down the spoken lines of a sound clip with their start and end',
                'voice': 'Say edited lines again in the original voice and put them back where the originals were',
                'voice_say': 'Say a new line in the voice of a sound clip, as long as a given stretch',
+               'speech': 'Say one line in a preset voice or in the voice of a recording, apart from any project',
                'image_edit': 'Render a saved revision of an image session to a picture'},
         limits=dict(width=[256, 4096, 32], height=[256, 4096, 32], seconds=[1.625, 60 if continuation else BLOCK_SECONDS],
                     seconds_tested=[4, 15],
@@ -303,7 +313,7 @@ def capabilities(port, jobs):
         tasks=GUIDE['tasks'], media_extensions={k: sorted(v) for k, v in EXTENSIONS.items()},
         loras=sorted(n for n in port.folders.get_filename_list('loras') if n.lower().endswith('.safetensors')),
         lora_trigger_words=list_triggers(port.folders),
-        vlm=vlm, queue=dict(running=len(running), pending=len(pending),
+        vlm=vlm, speech=speech_capability(port), queue=dict(running=len(running), pending=len(pending),
                             agent_active=len(jobs.active())),
         docs=dict(guide=PREFIX + '/guide', schema=PREFIX + '/schema', openapi=PREFIX + '/openapi.json'))
 
@@ -2136,6 +2146,18 @@ def register():
         path = await asyncio.to_thread(resolve)
         return web.FileResponse(path, headers={'Cache-Control': 'private, no-store',
             'Content-Disposition': 'attachment', 'X-Content-Type-Options': 'nosniff'})
+
+    @routes.delete(PREFIX + '/speech/{job}')
+    @guarded
+    async def speech_remove(request):
+        """A client that has its line takes the folder away; asking twice is not an error."""
+        from . import speech
+        job = request.match_info['job']
+        if not speech.JOB_ID.fullmatch(job):
+            raise JobError('not_found', 'No such speech job')
+        if not await asyncio.to_thread(speech.remove, port.input_root, job):
+            raise JobError('not_found', 'The speech folder could not be removed')
+        return web.Response(status=204)
 
     @routes.post(PREFIX + '/media/inspect')
     @guarded

@@ -356,6 +356,10 @@ def normalize(value, *, port=None):
         result.update(editor_project=value['editor_project'], revision=value['revision'], text=value['text'],
                       seconds=float(value['seconds']), voice=dict(reference=dict(value['voice']['reference'])),
                       language=value.get('language', 'auto'), **{k: value[k] for k in ('seed',) if k in value})
+    elif kind == 'speech':
+        result.update(text=value['text'], voice=dict(value.get('voice') or {}), language=value.get('language', 'auto'),
+                      **({'seconds': float(value['seconds'])} if value.get('seconds') is not None else {}),
+                      **{k: value[k] for k in ('instruction', 'emotion', 'backend', 'seed') if k in value})
     elif kind == 'image_edit':
         result.update(image=value['image'], revision=value['revision'])
     else:

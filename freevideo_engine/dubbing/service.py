@@ -9,6 +9,7 @@ import json
 import logging
 import os
 from pathlib import Path
+import re
 import secrets
 import shutil
 import subprocess
@@ -21,6 +22,8 @@ from ..disk_space import ran_out
 from ..prompt_vlm.service import Worker
 
 OUTPUT = 'freevideo-dubbing'
+# The speech route's own folder: one job per folder, named by the agent job so the client can take it away by name.
+SPEECH_OUTPUT = 'freevideo-speech'
 MAX_LINES = 500
 MAX_TEXT = 2000
 MAX_SECONDS = 120.
@@ -29,8 +32,13 @@ RUN_SECONDS = 300
 LINE_SECONDS = 45
 RUN_LIMIT = 3600
 KEPT_RUNS = 8
+# The speech route is asked line by line and the client takes each file away: a wider window, and the byte and age
+# limits in `agent/speech.py` hold it down. The page's eight runs stay the page's.
+SPEECH_KEPT_RUNS = 16
+# A run folder the speech route names after its job; anything else is given a random one.
+LEAF = re.compile(r'[A-Za-z0-9_-]{1,64}')
 LINE_KEYS = ('id', 'seconds', 'target', 'samples', 'onset', 'offset', 'onset_error', 'offset_error', 'error', 'speed',
-             'passes', 'stretch', 'fitted', 'warning', 'overrun', 'gain_db', 'reference', 'code')
+             'passes', 'stretch', 'fitted', 'warning', 'overrun', 'gain_db', 'reference', 'code', 'natural')
 CODES = {'invalid_request', 'unsupported_media', 'busy', 'model_missing', 'consent_required', 'unknown_job',
          'reference_text_required', 'reference_short', 'no_audio'}
 KNOWN = {'disk_space', 'download_failed', 'not_published', 'unsupported', 'timeout', 'worker_exit', 'worker_cleanup_failed',
@@ -101,6 +109,11 @@ def request(value):
             if not isinstance(instruction, str) or len(instruction) > 200:
                 raise ValueError('invalid_request')
             row['instruction'] = instruction.strip()
+        # The speech route keeps the model's own pace; the page never sends this, so its lines keep fitting.
+        if line.get('natural'):
+            if not isinstance(line['natural'], bool):
+                raise ValueError('invalid_request')
+            row['natural'] = line['natural']
         clean.append(row)
     reference = reference_of(value.get('reference'), required=not all('reference' in row for row in clean))
     result = dict(lines=clean)
@@ -132,6 +145,8 @@ class Service:
         self.result_expires = 0.
         self.report = {}
         self.keep = False
+        self.output = OUTPUT
+        self.leaf = None
         self.folder = None
         self.closed = False
         import atexit
@@ -179,10 +194,11 @@ class Service:
         with self.mutex:
             self.state.update(row)
 
-    def start(self, action, value, *, trusted=False, keep=False):
+    def start(self, action, value, *, trusted=False, keep=False, output=None, leaf=None):
         """`trusted`: reference files are absolute paths the caller has already checked (the voice change reads
         its own separated files); `keep`: a cancelled or failed run leaves the finished lines in its folder,
-        and the caller removes the folder."""
+        and the caller removes the folder. `output` names the folder under the input directory and `leaf` its run
+        folder (the speech route names it after its job); both keep the page's own defaults when left out."""
         if action not in ('install', 'dub'):
             raise ValueError('invalid_request')
         if self.busy():
@@ -207,6 +223,8 @@ class Service:
             self.state = dict(phase='starting')
             self.report = {}
             self.keep = keep
+            self.output = output or OUTPUT
+            self.leaf = leaf if isinstance(leaf, str) and LEAF.fullmatch(leaf) else None
             self.folder = None
             self.thread = threading.Thread(target=self.work, args=(root, machine, action, value),
                                            name='freevideo-dubbing', daemon=True)
@@ -272,12 +290,13 @@ class Service:
         except Exception:  # only frees memory early; the worker's own allocation still decides
             logging.warning('[FreeVideo] Could not unload ComfyUI models before dubbing', exc_info=True)
 
-    def output_folder(self, key_id):
-        base = Path(self.input_directory()) / OUTPUT
+    def output_folder(self, key_id, name=OUTPUT):
+        base = Path(self.input_directory()) / name
         base.mkdir(parents=True, exist_ok=True)
-        # Keep the latest few runs; older ones are the page's old results.
+        # Keep the latest few runs; older ones are the page's old results. The speech folder keeps its own count.
         runs = sorted((p for p in base.iterdir() if p.is_dir()), key=lambda p: p.stat().st_mtime)
-        for old in runs[:max(0, len(runs) - KEPT_RUNS + 1)]:
+        kept = KEPT_RUNS if name == OUTPUT else SPEECH_KEPT_RUNS
+        for old in runs[:max(0, len(runs) - kept + 1)]:
             shutil.rmtree(old, ignore_errors=True)
         folder = base / key_id
         folder.mkdir()
@@ -386,8 +405,8 @@ class Service:
         from . import reference
         import psutil
         env = self.environment(root)
-        key_id = uuid.uuid4().hex[:12]
-        folder = self.output_folder(key_id)
+        key_id = self.leaf or uuid.uuid4().hex[:12]
+        folder = self.output_folder(key_id, self.output)
         self.folder = folder
         self.progress(dict(phase='preparing'))
         extracted = {}
@@ -455,7 +474,7 @@ class Service:
                 elif phase == 'line':
                     entry = {key: row[key] for key in LINE_KEYS if key in row}
                     if row.get('file'):
-                        entry['file'] = '%s/%s/%s' % (OUTPUT, key_id, row['file'])
+                        entry['file'] = '%s/%s/%s' % (self.output, key_id, row['file'])
                     lines.append(entry)
                     self.progress(dict(phase='synthesizing', index=row.get('index'), count=len(job['lines']),
                                        lines=list(lines)))

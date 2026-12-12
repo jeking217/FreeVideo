@@ -152,11 +152,15 @@ def place(voice, rate, total, onset, lead=0, trail=0):
 
 
 def fit(synth, target, *, onset=0., offset=None, tolerance=TOLERANCE, max_stretch=MAX_STRETCH,
-        speed_range=SPEED_RANGE, check=lambda: None):
+        speed_range=SPEED_RANGE, check=lambda: None, exact=True):
     """Run the passes; return dict(samples, rate, seconds, onset, offset, error, onset_error,
     offset_error, speed, passes, stretch,
     fitted, warning, overrun, natural). `samples` has exactly round(target*rate) samples unless the voice overruns; the voiced part is
-    wanted from `onset` to `offset` (default: the whole line)."""
+    wanted from `onset` to `offset` (default: the whole line).
+
+    ``exact=False`` keeps the model's own pace: the line is spoken once at the model's speed and returned as it came,
+    with `target` used only for the record. A caller that asks for a line without a length (`speech`) uses this, so the
+    words are not stretched to a number nobody asked for."""
     if not target > 0:
         raise ValueError('Target duration must be positive')
     offset = target if offset is None else offset
@@ -191,6 +195,15 @@ def fit(synth, target, *, onset=0., offset=None, tolerance=TOLERANCE, max_stretc
 
     speed = 1.0
     entry = run(speed)
+    if not exact:
+        # The model's own pace: the file is the one it made, with the quiet edges it came with.
+        speed, voice, rate, length, edges = entry
+        out = np.concatenate([edges[0], voice, edges[1]])
+        span = energy_span(out, rate)
+        first, last = (span[0] / rate, span[1] / rate) if span else (0., len(out) / rate)
+        return dict(samples=out, rate=rate, seconds=len(out) / rate, onset=first, offset=last,
+                    error=(last - first) - wanted, onset_error=first - onset, offset_error=last - offset,
+                    speed=speed, passes=1, stretch=1.0, fitted=False, warning=None, overrun=0., natural=length)
     while off(entry) > tolerance and len(tried) < 3:
         # the length scales with 1/speed, so the next speed is the measured ratio
         speed = min(max(speed * entry[3] / aim(entry[3]), low), high)

@@ -218,7 +218,8 @@ def run(request, model_dir, device='cuda'):
                     return backend.synth(text, ref_path, ref_text, speed, instruction)
 
                 fitted = align.fit(synth, target, onset=float(line.get('onset') or 0.),
-                                   offset=None if line.get('offset') is None else float(line['offset']))
+                                   offset=None if line.get('offset') is None else float(line['offset']),
+                                   exact=not line.get('natural'))
             except Cancelled:
                 raise
             except Exception as error:
