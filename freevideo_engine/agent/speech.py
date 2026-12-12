@@ -235,7 +235,7 @@ def state(port):
         info = service.info(wait=False)
     except (OSError, ValueError):
         return answer
-    answer['ready'] = bool(info.get('ready'))
+    answer['ready'] = bool(info.get('speech_ready', info.get('ready')))
     answer['bytes'] = int(info.get('bytes') or 0)
     return answer
 

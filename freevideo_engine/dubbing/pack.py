@@ -8,9 +8,9 @@ ModelScope has no commit that matches a Hugging Face one, so every source is acc
 size and SHA-256 in the catalog match, and the file names are the same on all of them. The runtime
 wheels are the PyPI files, fetched from PyPI or its domestic mirror by the same rule. onnxruntime also
 requires packaging and sympy; both come with torch in the unified environment, so they are not listed.
-The wheels are chosen for the Python of the service process, which is the pinned 3.12 of the product's
-own environment. A user's own ComfyUI Python of another version would fail the import in the worker,
-which reports it as a general failure.
+The wheels are chosen for the Python the worker runs with (`machine.json`'s `comfy_python`, the pinned
+3.12 of the product's own environment), not for the process that serves the page: an existing ComfyUI
+may be older and would then reject wheels its worker could import. `python_tag` reads that version.
 """
 import hashlib
 import json
@@ -92,11 +92,40 @@ def _intact(folder, row, ledger):
         return False
 
 
+_TAG = []
+
+
+def python_tag():
+    """The `cpXY` tag of the interpreter the worker runs with, or this process's own when that is unknown.
+
+    The dubbing worker is started with `machine.json`'s `comfy_python`, and it is that interpreter which puts the
+    unpacked runtime on `sys.path` and imports it. A page served by an older ComfyUI Python has to download for the
+    worker, else the wheels are refused here and every import fails there."""
+    if _TAG:
+        return _TAG[0]
+    tag = 'cp%d%d' % sys.version_info[:2]
+    try:
+        from ..comfy_bridge import installation
+        machine = installation()[1]
+        environment = Path(machine['comfy_python']).parent.parent
+        for line in (environment / 'pyvenv.cfg').read_text(encoding='utf-8', errors='replace').splitlines():
+            key, _, value = line.partition('=')
+            # `version_info` is what a uv-made environment writes; `version` is the standard one.
+            if key.strip().lower() in ('version', 'version_info'):
+                major, minor = value.strip().split('.')[:2]
+                tag = 'cp%s%s' % (major, minor)
+                break
+    except Exception:
+        pass
+    _TAG.append(tag)
+    return tag
+
+
 def wheel_rows(spec=None):
     """This machine's runtime wheels, or None (other platform or Python, or none listed)."""
     from ..subtitle_pack import platform_key
     runtime = (spec or catalog()).get('runtime') or {}
-    if runtime.get('python') != 'cp%d%d' % sys.version_info[:2]:
+    if runtime.get('python') != python_tag():
         return None
     return list((runtime.get('wheels') or {}).get(platform_key()) or []) or None
 

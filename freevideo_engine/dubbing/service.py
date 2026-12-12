@@ -164,10 +164,14 @@ class Service:
                 state['bytes'] = 0
         # The voice change reads the lines with the speech model of the subtitle pack, so one download brings both.
         speech = self.speech_state()
+        # The recogniser is what the page's voice change needs to read the lines; where it cannot be installed here
+        # the feature is not offered, while the agent's speech route needs the dubbing model alone (`speech_ready`).
+        whole = speech is not None
         if speech and not speech[0]:
             state['ready'], state['bytes'] = False, state['bytes'] + speech[1]
-        return dict(ready=state['ready'], model=pack.NAME, license=state['license'], bytes=state['bytes'],
-                    published=state['published'], supported=state['supported'], busy=self.busy(), backends=backends.names())
+        return dict(ready=state['ready'] and whole, speech_ready=state['ready'], model=pack.NAME,
+                    license=state['license'], bytes=state['bytes'], published=state['published'],
+                    supported=state['supported'] and whole, busy=self.busy(), backends=backends.names())
 
     @staticmethod
     def speech_state():
