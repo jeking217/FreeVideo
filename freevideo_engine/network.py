@@ -1142,7 +1142,19 @@ def retain_partial(path, reason, *, observed=None, algorithm='sha256', network=N
     rule). With `network`, a ``failed-copy`` event names the copy, its size and time and the digest it actually
     had, never a folder."""
     retained = path.with_name(path.name + '.' + reason + '-' + str(time.time_ns()))
-    path.rename(retained)
+    # Windows keeps the handle of a curl that was just asked to stop for a moment more. Keeping the evidence is
+    # diagnosis only: a file that stays locked is left where it is, and the caller goes on to the next source.
+    for pause in (0, .25, .75, 1.5):
+        if pause:
+            time.sleep(pause)
+        try:
+            path.rename(retained)
+            break
+        except FileNotFoundError:
+            return path
+        except PermissionError:
+            if pause == 1.5:
+                return path
     from . import failed_copies
     removed = failed_copies.prune(path, keep=1)
     if network is not None:
